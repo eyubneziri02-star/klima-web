@@ -10765,5 +10765,294 @@ prikaziDetalje = function (id) {
     }
 };
 </script>
+
+<!-- ============================================================ -->
+<!-- 📅 РАТИ: најниска рата + „Повеќе опции за рати“ (мал прозорец)   -->
+<!-- ============================================================ -->
+<style>
+/* ----- Мала кутија под цената ----- */
+.pf-inst{margin:0 0 1.2rem}
+.pf-inst-title{font-size:.95rem;font-weight:700;color:#1a1a1a;margin-bottom:.55rem}
+.pf-inst-row{display:flex;gap:.7rem;align-items:stretch;flex-wrap:wrap}
+.pf-inst-card{flex:1 1 200px;display:flex;flex-direction:column;align-items:flex-start;gap:.15rem;position:relative;padding:.7rem 1rem;background:#fff;border:2px solid #dfe6e2;border-radius:12px;cursor:pointer;text-align:left;transition:all .2s ease}
+.pf-inst-card:hover{border-color:#0F5132}
+.pf-inst-card.selected{border-color:#0F5132;background:#e7f3ec}
+.pf-inst-amount{font-size:1.05rem;font-weight:700;color:#0F5132}
+.pf-inst-months{font-size:.8rem;color:#6b7a72;font-weight:600}
+.pf-inst-check{position:absolute;right:12px;top:8px;color:#0F5132;font-weight:700}
+.pf-inst-more{flex:1 1 170px;padding:.7rem 1rem;border-radius:12px;border:2px solid #0F5132;background:#fff;color:#0F5132;font-weight:700;font-size:.9rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:.5rem;transition:all .2s ease}
+.pf-inst-more:hover{background:#0F5132;color:#fff}
+
+/* ----- Прозорец со сите опции ----- */
+.pf-inst-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2900}
+.pf-inst-backdrop.open{display:block}
+.pf-inst-sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-46%);opacity:0;pointer-events:none;width:400px;max-width:92%;max-height:86vh;overflow-y:auto;background:#fff;border-radius:18px;padding:1.2rem;z-index:3000;transition:opacity .2s ease,transform .2s ease;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.pf-inst-sheet.open{opacity:1;pointer-events:auto;transform:translate(-50%,-50%)}
+.pf-inst-handle{display:none;width:40px;height:4px;background:#ddd;border-radius:3px;margin:0 auto .9rem}
+.pf-inst-sheet-title{font-size:1.1rem;font-weight:700;color:#1a1a1a}
+.pf-inst-sheet-sub{font-size:.85rem;color:#6b7a72;margin:.25rem 0 .9rem}
+.pf-inst-opt{display:flex;align-items:center;gap:.8rem;width:100%;padding:.8rem .9rem;margin-bottom:.55rem;background:#fff;border:2px solid #e3e9e6;border-radius:12px;cursor:pointer;text-align:left;transition:all .2s ease}
+.pf-inst-opt:hover{border-color:#0F5132}
+.pf-inst-opt.selected{border-color:#0F5132;background:#e7f3ec}
+.pf-inst-radio{width:20px;height:20px;border-radius:50%;border:2px solid #b7c3bd;flex-shrink:0;position:relative}
+.pf-inst-opt.selected .pf-inst-radio{border-color:#0F5132}
+.pf-inst-opt.selected .pf-inst-radio::after{content:'';position:absolute;top:3px;left:3px;right:3px;bottom:3px;border-radius:50%;background:#0F5132}
+.pf-inst-opt-months{flex:1;font-weight:700;color:#1a1a1a}
+.pf-inst-opt-amount{font-weight:700;color:#0F5132}
+.pf-inst-clear{display:none;margin:.4rem auto 0;background:none;border:none;color:#6b7a72;text-decoration:underline;cursor:pointer;font-size:.85rem}
+@media (max-width:768px){
+    .pf-inst-sheet{left:0;right:0;top:auto;bottom:0;width:100%;max-width:100%;border-radius:20px 20px 0 0;opacity:1;transform:translateY(100%);padding-bottom:calc(1.2rem + env(safe-area-inset-bottom,0px))}
+    .pf-inst-sheet.open{transform:translateY(0)}
+    .pf-inst-handle{display:block}
+}
+</style>
+
+<script>
+function pfMoney(n) {
+    return Number(n).toLocaleString('mk-MK');
+}
+
+// Сите рати за тековниот производ (подредени по број на месеци)
+function pfInstPlans() {
+    const p = trenutniProizvod;
+    if (!p) return [];
+    return calculateInstallments(p.cena, p.id)
+        .filter(x => typeof x.monthlyPayment === 'number' && !isNaN(x.monthlyPayment))
+        .sort((a, b) => a.months - b.months);
+}
+
+// Избор / откажување на рата
+function pfPickInstallment(months) {
+    window.selectedInstallmentMonths = (window.selectedInstallmentMonths === months) ? null : months;
+    updateDetailWhatsAppViberLinks();
+    pfRenderInstallmentBox();
+}
+
+// Старите места што го викаат toggleInstallment, сега ја користат новата логика
+toggleInstallment = pfPickInstallment;
+
+// ---------- Мала кутија под цената ----------
+function pfRenderInstallmentBox() {
+    const plans = pfInstPlans();
+    let box = document.getElementById('pf-inst');
+
+    if (plans.length === 0) {
+        if (box) box.remove();
+        return;
+    }
+
+    const cheapest = plans.reduce((m, x) => (x.monthlyPayment < m.monthlyPayment ? x : m), plans[0]);
+    const sel = plans.find(x => x.months === window.selectedInstallmentMonths);
+    const shown = sel || cheapest;
+
+    if (!box) {
+        const anchor = document.getElementById('pf-shipping') || document.getElementById('detail-price');
+        if (!anchor) return;
+        box = document.createElement('div');
+        box.id = 'pf-inst';
+        box.className = 'pf-inst';
+        anchor.insertAdjacentElement('afterend', box);
+    }
+
+    const monthsLabel = sel ? (shown.months + ' месеци · избрано') : (shown.months + ' месеци · најниска рата');
+
+    box.innerHTML =
+        '<div class="pf-inst-title">📅 Плаќање на рати</div>' +
+        '<div class="pf-inst-row">' +
+            '<button type="button" class="pf-inst-card' + (sel ? ' selected' : '') + '" onclick="pfPickInstallment(' + shown.months + ')">' +
+                '<span class="pf-inst-amount">' + (sel ? '' : 'Од ') + pfMoney(shown.monthlyPayment) + ' ден./месец</span>' +
+                '<span class="pf-inst-months">' + monthsLabel + '</span>' +
+                (sel ? '<span class="pf-inst-check">✓</span>' : '') +
+            '</button>' +
+            (plans.length > 1
+                ? '<button type="button" class="pf-inst-more" onclick="pfOpenInstallments()">Повеќе опции за рати <i class="fas fa-chevron-right"></i></button>'
+                : '') +
+        '</div>';
+}
+
+// Заменува ја старата голема мрежа од рати
+displayInstallmentOptions = function (price, productId) {
+    window.selectedInstallmentMonths = null;
+    const old = document.querySelector('#product-detail-page .installment-options');
+    if (old) old.remove();
+    pfRenderInstallmentBox();
+};
+
+// ---------- Прозорец со сите опции ----------
+function pfEnsureInstUi() {
+    if (document.getElementById('pf-inst-sheet')) return;
+
+    const bd = document.createElement('div');
+    bd.id = 'pf-inst-backdrop';
+    bd.className = 'pf-inst-backdrop';
+    bd.addEventListener('click', pfCloseInstallments);
+
+    const sheet = document.createElement('div');
+    sheet.id = 'pf-inst-sheet';
+    sheet.className = 'pf-inst-sheet';
+    sheet.innerHTML =
+        '<div class="pf-inst-handle"></div>' +
+        '<div class="pf-inst-sheet-title">Изберете рати</div>' +
+        '<div class="pf-inst-sheet-sub" id="pf-inst-sheet-sub"></div>' +
+        '<div id="pf-inst-list"></div>' +
+        '<button type="button" class="pf-inst-clear" id="pf-inst-clear">Откажи го изборот</button>';
+
+    sheet.addEventListener('click', function (e) {
+        const opt = e.target.closest ? e.target.closest('.pf-inst-opt') : null;
+        if (opt) {
+            pfPickInstallment(parseInt(opt.dataset.months, 10));
+            pfCloseInstallments();
+            return;
+        }
+        if (e.target.id === 'pf-inst-clear') {
+            const cur = window.selectedInstallmentMonths;
+            if (cur) pfPickInstallment(cur);
+            pfCloseInstallments();
+        }
+    });
+
+    document.body.appendChild(bd);
+    document.body.appendChild(sheet);
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') pfCloseInstallments();
+    });
+}
+
+function pfOpenInstallments() {
+    const p = trenutniProizvod;
+    if (!p) return;
+    pfEnsureInstUi();
+
+    const plans = pfInstPlans();
+    const sel = window.selectedInstallmentMonths;
+    const priceNow = isPriceValid(p.cena) ? formatPriceDisplay(getDiscountedPrice(p.cena, p.indirim)) : '';
+
+    document.getElementById('pf-inst-sheet-sub').textContent = p.naziv + (priceNow ? ' — ' + priceNow : '');
+    document.getElementById('pf-inst-list').innerHTML = plans.map(x =>
+        '<button type="button" class="pf-inst-opt' + (x.months === sel ? ' selected' : '') + '" data-months="' + x.months + '">' +
+            '<span class="pf-inst-radio"></span>' +
+            '<span class="pf-inst-opt-months">' + x.months + ' месеци</span>' +
+            '<span class="pf-inst-opt-amount">' + pfMoney(x.monthlyPayment) + ' ден./месец</span>' +
+        '</button>'
+    ).join('');
+    document.getElementById('pf-inst-clear').style.display = plans.some(x => x.months === sel) ? 'block' : 'none';
+
+    document.getElementById('pf-inst-backdrop').classList.add('open');
+    document.getElementById('pf-inst-sheet').classList.add('open');
+}
+
+function pfCloseInstallments() {
+    const bd = document.getElementById('pf-inst-backdrop');
+    const sheet = document.getElementById('pf-inst-sheet');
+    if (bd) bd.classList.remove('open');
+    if (sheet) sheet.classList.remove('open');
+}
+</script>
+
+<!-- ============================================================ -->
+<!-- 👇 МОБИЛЕН: прозорците се затвораат со влечење надолу            -->
+<!-- ============================================================ -->
+<style>
+@media (max-width:768px){
+    .pf-inst-sheet,
+    .pf-share-sheet,
+    .fp-panel,
+    .fp-body,
+    .mobile-more-sheet{overscroll-behavior-y:contain}
+}
+</style>
+
+<script>
+// Прозорци што се затвораат со влечење надолу (само на мобилен, <= 768px)
+const PF_SHEETS = [
+    { id: 'pf-inst-sheet',     close: function () { pfCloseInstallments(); } },   // рати
+    { id: 'pf-share-sheet',    close: function () { pfCloseShare(); } },          // сподели
+    { id: 'fp-panel',          close: function () { closeFilterPanel(); } },      // филтер
+    { id: 'mobile-more-sheet', close: function () { closeMoreSheet(); } }         // „Повеќе“
+];
+
+function pfAttachSheetSwipe(sheet, closeFn) {
+    let startY = 0, startX = 0, dy = 0, t0 = 0;
+    let dragging = false, atTop = false, scroller = null;
+
+    sheet.addEventListener('touchstart', function (e) {
+        dragging = false;
+        if (window.innerWidth > 768 || e.touches.length !== 1) return;
+        startY = e.touches[0].clientY;
+        startX = e.touches[0].clientX;
+        dy = 0;
+        t0 = Date.now();
+        // Ако допирот е во листа што се лизга (на пр. филтерот), мери го неа
+        scroller = (e.target.closest && e.target.closest('.fp-body')) || sheet;
+        atTop = scroller.scrollTop <= 0;
+    }, { passive: true });
+
+    sheet.addEventListener('touchmove', function (e) {
+        if (window.innerWidth > 768 || e.touches.length !== 1) return;
+
+        const dyNow = e.touches[0].clientY - startY;
+        const dxNow = e.touches[0].clientX - startX;
+
+        if (!dragging) {
+            // Почни само кога се влече надолу, а содржината е на врвот
+            if (atTop && dyNow > 4 && Math.abs(dxNow) < dyNow) {
+                dragging = true;
+                sheet.style.transition = 'none';
+            } else {
+                return;
+            }
+        }
+
+        dy = Math.max(0, dyNow);
+        sheet.style.transform = 'translateY(' + dy + 'px)';
+        e.preventDefault();
+    }, { passive: false });
+
+    function endDrag() {
+        if (!dragging) return;
+        dragging = false;
+
+        const elapsed = Math.max(Date.now() - t0, 1);
+        const velocity = dy / elapsed;                       // px по ms
+        const limit = Math.min(120, (sheet.offsetHeight || 400) * 0.3);
+
+        if (dy > limit || velocity > 0.6) {
+            // Затвори: лизни надолу, па исклучи
+            sheet.style.transition = 'transform .2s ease';
+            sheet.style.transform = 'translateY(100%)';
+            setTimeout(function () {
+                sheet.style.transition = '';
+                sheet.style.transform = '';
+                closeFn();
+            }, 200);
+        } else {
+            // Врати назад
+            sheet.style.transition = 'transform .2s ease';
+            sheet.style.transform = '';
+            setTimeout(function () { sheet.style.transition = ''; }, 220);
+        }
+    }
+
+    sheet.addEventListener('touchend', endDrag);
+    sheet.addEventListener('touchcancel', endDrag);
+}
+
+// Некои прозорци се создаваат дури кога ќе се отворат — закачи ги кога ќе се појават
+function pfWireSheets() {
+    PF_SHEETS.forEach(function (cfg) {
+        const el = document.getElementById(cfg.id);
+        if (el && !el.dataset.swipeWired) {
+            el.dataset.swipeWired = '1';
+            pfAttachSheetSwipe(el, cfg.close);
+        }
+    });
+}
+
+pfWireSheets();
+new MutationObserver(function () {
+    requestAnimationFrame(pfWireSheets);
+}).observe(document.body, { childList: true });
+</script>
 </body>
 </html>
