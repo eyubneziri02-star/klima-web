@@ -747,6 +747,26 @@
     <button type="button" class="btn btn-success" onclick="applyBulkInstallments()">✅ Примени рати на сите пронајдени производи</button>
 </div>
 
+<!-- BULK DELETE -->
+<div class="admin-section" style="border: 2px solid #e74c3c;">
+    <h3 style="color:#c0392b; border-bottom-color:#e74c3c;">🗑️ Групно Бришење на Производи</h3>
+    <div class="success-msg" id="bulkDeleteSuccessMsg"></div>
+    <p style="color:#666; margin-bottom:1rem; font-size:0.9rem;">
+        ⚠️ Ги користи филтрите погоре (категорија / подкатегорија / микро-категорија / марка). Сите пронајдени производи ќе бидат <strong>трајно избришани</strong> и не можат да се вратат. Мора да избереш барем еден филтер.
+    </p>
+
+    <div id="bulkDeleteInfo" style="background:#fdecea; border:2px solid #e74c3c; border-radius:8px; padding:1rem; margin-bottom:1rem; font-weight:bold; color:#c0392b;">
+        Ќе бидат избришани 0 производи
+    </div>
+
+    <div class="form-group">
+        <label for="bulkDeleteConfirmText">За потврда впишете: ИЗБРИШИ</label>
+        <input type="text" id="bulkDeleteConfirmText" autocomplete="off" placeholder="ИЗБРИШИ">
+    </div>
+
+    <button type="button" class="btn btn-danger" id="bulkDeleteBtn" style="padding: 0.7rem 1.5rem; font-size: 1rem;" onclick="applyBulkDelete()">🗑️ Избриши ги сите пронајдени производи</button>
+</div>
+
 </div>
 
             <!-- CATEGORIES TAB -->
@@ -987,6 +1007,14 @@
             <div class="form-group">
                 <label for="adLink">Link (опционално)</label>
                 <input type="url" id="adLink" placeholder="https://example.com">
+            </div>
+
+                        <div class="form-group">
+                <label for="adContent">Содржина (кампања / водич) - опционално</label>
+                <select id="adContent">
+                    <option value="">-- Без содржина --</option>
+                </select>
+                <small style="display: block; color: #666; margin-top: 0.3rem;">💡 Ако изберете, кликот на рекламата ја отвора таа страница.</small>
             </div>
 
             <div class="form-group">
@@ -2317,6 +2345,13 @@ function updateBulkFilterMatchCount() {
     document.getElementById('bulkFilterMatchCountText').textContent = `Пронајдени ${matched.length} производи`;
     const listEl = document.getElementById('bulkFilterMatchList');
     listEl.innerHTML = matched.length ? matched.map(p => `• ${p.name}`).join('<br>') : '';
+
+    const delInfo = document.getElementById('bulkDeleteInfo');
+    if (delInfo) {
+        delInfo.textContent = hasBulkFilterSelected()
+            ? `Ќе бидат избришани ${matched.length} производи`
+            : 'Прво изберете барем еден филтер погоре (категорија, подкатегорија, микро-категорија или марка).';
+    }
 }
 
 function loadCategoriesForBulkForm() {
@@ -2335,6 +2370,55 @@ function loadBrandsForBulkForm() {
     });
     const el = document.getElementById('bulkFilterBrand');
     if (el) el.innerHTML = html;
+}
+
+// ==================== BULK DELETE ====================
+async function applyBulkDelete() {
+    if (!hasBulkFilterSelected()) {
+        alert('Изберете барем еден филтер (категорија, подкатегорија, микро-категорија или марка)! Бришење на сите производи одеднаш не е дозволено.');
+        return;
+    }
+
+    const matched = getBulkFilteredProducts();
+    if (matched.length === 0) { alert('Нема пронајдени производи за избраниот опсег!'); return; }
+
+    const confirmText = document.getElementById('bulkDeleteConfirmText').value.trim().toUpperCase();
+    if (confirmText !== 'ИЗБРИШИ' && confirmText !== 'IZBRISI') {
+        alert('За потврда впишете ИЗБРИШИ во полето.');
+        return;
+    }
+
+    if (!confirm(`ВНИМАНИЕ! Ќе бидат трајно избришани ${matched.length} производи. Ова не може да се врати. Дали сте сигурни?`)) return;
+
+    const btn = document.getElementById('bulkDeleteBtn');
+    btn.disabled = true;
+
+    let successCount = 0, failCount = 0;
+    const CHUNK = 10;
+
+    for (let i = 0; i < matched.length; i += CHUNK) {
+        const chunk = matched.slice(i, i + CHUNK);
+        const results = await Promise.allSettled(
+            chunk.map(p => window.fbDeleteDoc(window.fbDoc(window.firebaseDb, 'products', p.id)))
+        );
+        results.forEach((r, idx) => {
+            if (r.status === 'fulfilled') {
+                successCount++;
+            } else {
+                failCount++;
+                console.error('Грешка при бришење на', chunk[idx].name, r.reason);
+            }
+        });
+        btn.textContent = `⏳ Се брише... ${Math.min(i + CHUNK, matched.length)} / ${matched.length}`;
+    }
+
+    btn.disabled = false;
+    btn.textContent = '🗑️ Избриши ги сите пронајдени производи';
+    document.getElementById('bulkDeleteConfirmText').value = '';
+
+    showSuccessMsg('bulkDeleteSuccessMsg', `✅ Избришани: ${successCount}. ❌ Неуспешни: ${failCount}.`);
+    await loadProducts();
+    updateBulkFilterMatchCount();
 }
 
     // ==================== BULK CHARACTERISTIC ADD ====================
@@ -2855,6 +2939,7 @@ const data = {
             desktopImageUrl: desktopImageUrl,
             mobileImageUrl: mobileImageUrl,
             linkUrl: document.getElementById('adLink').value.trim(),
+            contentId: document.getElementById('adContent').value || null,
             categoryId: categoryId,
             categoryName: category ? category.name : null,
             isActive: document.getElementById('adActive').checked
@@ -2901,6 +2986,7 @@ const data = {
         document.getElementById('adLink').value = ad.linkUrl || '';
         document.getElementById('adActive').checked = ad.isActive;
         document.getElementById('adCategory').value = ad.categoryId || '';
+        document.getElementById('adContent').value = ad.contentId || '';
 
         desktopImageUrl = ad.desktopImageUrl;
         mobileImageUrl = ad.mobileImageUrl;
@@ -3029,5 +3115,273 @@ if (ad.mobileImageUrl) {
         }
     });
     </script>
+
+    <!-- ============================================================ -->
+<!-- 📰 АДМИН: таб „Содржина“ — ПОЧЕТОК НА БЛОКОТ                  -->
+<!-- ============================================================ -->
+<script>
+// ============================================================
+// 📰 СОДРЖИНА (кампањи / водичи) — нов таб во админ панелот
+// ============================================================
+let nkhContentList = [];
+let nkhContentImageUrl = '';
+
+function nkhEsc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function nkhContentInjectUi() {
+    if (document.getElementById('content')) return;
+    const tabs = document.querySelector('.tabs');
+    const body = document.querySelector('.admin-body');
+    if (!tabs || !body) return;
+
+    const btn = document.createElement('button');
+    btn.className = 'tab-btn';
+    btn.setAttribute('onclick', "showTab('content')");
+    btn.textContent = 'Содржина';
+    tabs.appendChild(btn);
+
+    const div = document.createElement('div');
+    div.id = 'content';
+    div.className = 'tab-content';
+    div.innerHTML =
+        '<div class="admin-section">' +
+        '<h3 id="contentFormTitle">Додади Нова Содржина (Кампања / Водич)</h3>' +
+        '<p style="color:#666; margin-bottom:1rem; font-size:0.9rem;">💡 Содржината се појавува на почетната страница во делот „Понуди и совети“. Исто така можете да ја поврзете со реклама (во табот Реклами) — кликот на рекламата ќе ја отвори оваа страница.</p>' +
+        '<div class="success-msg" id="contentSuccessMsg">Содржината е успешно зачувана!</div>' +
+        '<form id="contentForm">' +
+            '<input type="hidden" id="contentEditId">' +
+            '<div class="form-row">' +
+                '<div class="form-group"><label for="contentType">Тип</label>' +
+                    '<select id="contentType"><option value="campaign">Кампања / Понуда</option><option value="guide">Водич / Совет</option></select></div>' +
+                '<div class="form-group"><label for="contentOrder">Редослед (помал број = поприсутен)</label>' +
+                    '<input type="number" id="contentOrder" value="0" step="1"></div>' +
+            '</div>' +
+            '<div class="form-group"><label for="contentTitle">Наслов</label>' +
+                '<input type="text" id="contentTitle" required placeholder="пр. Како да изберете клима"></div>' +
+            '<div class="form-group"><label for="contentSummary">Краток опис (се гледа на картичката)</label>' +
+                '<input type="text" id="contentSummary" placeholder="пр. Колку BTU ви треба за вашата просторија"></div>' +
+            '<div class="form-group"><label>Насловна слика (опционално)</label>' +
+                '<div class="image-upload-area" id="contentImageUpload"><p style="margin:0; font-size:0.9rem;">📁 Кликни за избор на слика</p>' +
+                '<input type="file" id="contentImageInput" accept="image/png,image/jpeg,image/webp,image/avif" style="display:none;"></div>' +
+                '<img id="contentImagePreview" style="max-width:220px; max-height:130px; margin-top:10px; display:none; border-radius:6px; object-fit:cover;">' +
+                '<button type="button" id="contentImageRemove" class="btn btn-danger" style="display:none; margin-top:8px;">Отстрани слика</button></div>' +
+            '<div class="form-group"><label for="contentBody">Текст</label>' +
+                '<textarea id="contentBody" style="min-height:220px;" placeholder="Напишете го текстот овде..."></textarea>' +
+                '<small style="display:block; color:#666; margin-top:0.3rem;">💡 Нов пасус = празен ред. Наслов во текстот: започнете ред со ## (пр. ## Како се пресметува). Листа: започнете ред со - (цртичка).</small></div>' +
+            '<h4 style="margin:1rem 0 0.6rem; color:#0a2540;">Поврзани производи (опционално)</h4>' +
+            '<div class="form-row-3">' +
+                '<div class="form-group"><label for="contentCategory">Категорија</label><select id="contentCategory" onchange="nkhContentLoadSubs()"><option value="">-- Без --</option></select></div>' +
+                '<div class="form-group"><label for="contentSubcategory">Подкатегорија</label><select id="contentSubcategory"><option value="">-- Без --</option></select></div>' +
+                '<div class="form-group"><label for="contentBrand">Марка</label><select id="contentBrand"><option value="">-- Без --</option></select></div>' +
+            '</div>' +
+            '<div class="form-group"><label for="contentOnlyDiscount"><input type="checkbox" id="contentOnlyDiscount"> Прикажи само производи на попуст</label></div>' +
+            '<div class="form-group"><label for="contentShowCalc"><input type="checkbox" id="contentShowCalc"> Прикажи BTU калкулатор на оваа страница</label></div>' +
+            '<div class="form-group"><label for="contentActive"><input type="checkbox" id="contentActive" checked> Активна (се гледа на сајтот)</label></div>' +
+            '<div style="display:flex; gap:0.5rem; margin-top:1rem;">' +
+                '<button type="submit" class="btn btn-success">Зачувај Содржина</button>' +
+                '<button type="button" class="btn btn-primary" id="contentCancelBtn" style="display:none;">Откажи</button>' +
+            '</div>' +
+        '</form></div>' +
+        '<div class="admin-section"><h3>Постоечка Содржина</h3><div id="contentList"><p class="empty-state">Се вчитува...</p></div></div>';
+    body.appendChild(div);
+
+    document.getElementById('contentForm').addEventListener('submit', nkhContentSave);
+    document.getElementById('contentCancelBtn').addEventListener('click', nkhContentReset);
+
+    const up = document.getElementById('contentImageUpload');
+    const inp = document.getElementById('contentImageInput');
+    up.addEventListener('click', () => inp.click());
+    inp.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!['image/png', 'image/jpeg', 'image/webp', 'image/avif'].includes(file.type)) { alert('Само PNG, JPG, WebP, AVIF се дозволени!'); return; }
+        if (file.size > 5 * 1024 * 1024) { alert('Датотеката е преголема! Max 5MB'); return; }
+        try {
+            nkhContentImageUrl = await uploadToCloudinary(file);
+            nkhContentShowImage();
+        } catch (err) {
+            alert('Грешка: ' + err.message);
+        }
+        inp.value = '';
+    });
+    document.getElementById('contentImageRemove').addEventListener('click', () => {
+        nkhContentImageUrl = '';
+        nkhContentShowImage();
+    });
+}
+
+function nkhContentShowImage() {
+    const img = document.getElementById('contentImagePreview');
+    const rm = document.getElementById('contentImageRemove');
+    if (!img || !rm) return;
+    if (nkhContentImageUrl) {
+        img.src = nkhContentImageUrl;
+        img.style.display = 'block';
+        rm.style.display = 'inline-block';
+    } else {
+        img.src = '';
+        img.style.display = 'none';
+        rm.style.display = 'none';
+    }
+}
+
+function nkhContentFillSelects() {
+    const cat = document.getElementById('contentCategory');
+    const brand = document.getElementById('contentBrand');
+    if (!cat || !brand) return;
+    const curCat = cat.value, curBrand = brand.value;
+    cat.innerHTML = '<option value="">-- Без --</option>' + categoriesCache.map(c => '<option value="' + c.id + '">' + nkhEsc(c.name) + '</option>').join('');
+    brand.innerHTML = '<option value="">-- Без --</option>' + brandsCache.map(b => '<option value="' + b.id + '">' + nkhEsc(b.name) + '</option>').join('');
+    cat.value = curCat;
+    brand.value = curBrand;
+    nkhContentLoadSubs();
+}
+
+function nkhContentLoadSubs() {
+    const catId = document.getElementById('contentCategory').value;
+    const sub = document.getElementById('contentSubcategory');
+    const cur = sub.value;
+    sub.innerHTML = '<option value="">-- Без --</option>';
+    if (!catId) return;
+    subcategoriesCache.filter(s => s.parentId === catId).forEach(s => {
+        const o = document.createElement('option');
+        o.value = s.id;
+        o.textContent = s.name;
+        sub.appendChild(o);
+    });
+    sub.value = cur;
+}
+
+function nkhFillAdContentSelect() {
+    const sel = document.getElementById('adContent');
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">-- Без содржина --</option>' + nkhContentList.map(c =>
+        '<option value="' + c.id + '">' + (c.type === 'campaign' ? 'Кампања' : 'Водич') + ': ' + nkhEsc(c.title) + '</option>').join('');
+    sel.value = cur;
+}
+
+async function nkhContentLoad() {
+    try {
+        const snap = await window.fbGetDocs(window.fbCollection(window.firebaseDb, 'content'));
+        nkhContentList = [];
+        snap.forEach(d => nkhContentList.push(Object.assign({ id: d.id }, d.data())));
+        nkhContentList.sort((a, b) => (a.order || 0) - (b.order || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+        nkhContentRenderList();
+    } catch (err) {
+        document.getElementById('contentList').innerHTML = '<p class="empty-state">Грешка: ' + nkhEsc(err.message) + '</p>';
+    }
+    nkhFillAdContentSelect();
+}
+
+function nkhContentRenderList() {
+    const el = document.getElementById('contentList');
+    if (!el) return;
+    if (nkhContentList.length === 0) {
+        el.innerHTML = '<p class="empty-state">Нема содржина</p>';
+        return;
+    }
+    el.innerHTML = '<table class="table"><thead><tr><th>Наслов</th><th>Тип</th><th>Статус</th><th>Акции</th></tr></thead><tbody>' +
+        nkhContentList.map(c =>
+            '<tr><td><strong>' + nkhEsc(c.title) + '</strong></td>' +
+            '<td>' + (c.type === 'campaign' ? 'Кампања' : 'Водич') + '</td>' +
+            '<td>' + (c.isActive === false ? '❌ Неактивна' : '✅ Активна') + '</td>' +
+            '<td class="actions"><button class="btn btn-edit" onclick="nkhEditContent(\'' + c.id + '\')">Уреди</button>' +
+            '<button class="btn btn-danger" onclick="nkhDeleteContent(\'' + c.id + '\')">Избриши</button></td></tr>'
+        ).join('') + '</tbody></table>';
+}
+
+async function nkhContentSave(e) {
+    e.preventDefault();
+    const editId = document.getElementById('contentEditId').value;
+    const old = editId ? nkhContentList.find(c => c.id === editId) : null;
+    const title = document.getElementById('contentTitle').value.trim();
+    if (!title) { alert('Насловот е задолжителен!'); return; }
+
+    const data = {
+        type: document.getElementById('contentType').value,
+        title: title,
+        summary: document.getElementById('contentSummary').value.trim(),
+        body: document.getElementById('contentBody').value,
+        image: nkhContentImageUrl || '',
+        categoryId: document.getElementById('contentCategory').value || null,
+        subcategoryId: document.getElementById('contentSubcategory').value || null,
+        brandId: document.getElementById('contentBrand').value || null,
+        onlyDiscount: document.getElementById('contentOnlyDiscount').checked,
+        showCalc: document.getElementById('contentShowCalc').checked,
+        isActive: document.getElementById('contentActive').checked,
+        order: parseInt(document.getElementById('contentOrder').value, 10) || 0,
+        createdAt: (old && old.createdAt) ? old.createdAt : Date.now()
+    };
+
+    try {
+        if (editId) {
+            await window.fbUpdateDoc(window.fbDoc(window.firebaseDb, 'content', editId), data);
+        } else {
+            await window.fbAddDoc(window.fbCollection(window.firebaseDb, 'content'), data);
+        }
+        showSuccessMsg('contentSuccessMsg', 'Содржината е успешно зачувана!');
+        nkhContentReset();
+        await nkhContentLoad();
+    } catch (err) {
+        alert('Грешка: ' + err.message);
+    }
+}
+
+function nkhContentReset() {
+    document.getElementById('contentForm').reset();
+    document.getElementById('contentEditId').value = '';
+    document.getElementById('contentFormTitle').textContent = 'Додади Нова Содржина (Кампања / Водич)';
+    document.getElementById('contentCancelBtn').style.display = 'none';
+    nkhContentImageUrl = '';
+    nkhContentShowImage();
+    nkhContentLoadSubs();
+}
+
+window.nkhEditContent = (id) => {
+    const c = nkhContentList.find(x => x.id === id);
+    if (!c) return;
+    document.getElementById('contentType').value = c.type || 'campaign';
+    document.getElementById('contentOrder').value = c.order || 0;
+    document.getElementById('contentTitle').value = c.title || '';
+    document.getElementById('contentSummary').value = c.summary || '';
+    document.getElementById('contentBody').value = c.body || '';
+    document.getElementById('contentCategory').value = c.categoryId || '';
+    nkhContentLoadSubs();
+    document.getElementById('contentSubcategory').value = c.subcategoryId || '';
+    document.getElementById('contentBrand').value = c.brandId || '';
+    document.getElementById('contentOnlyDiscount').checked = !!c.onlyDiscount;
+    document.getElementById('contentShowCalc').checked = !!c.showCalc;
+    document.getElementById('contentActive').checked = c.isActive !== false;
+    nkhContentImageUrl = c.image || '';
+    nkhContentShowImage();
+    document.getElementById('contentEditId').value = id;
+    document.getElementById('contentFormTitle').textContent = 'Уреди Содржина';
+    document.getElementById('contentCancelBtn').style.display = 'inline-block';
+    window.scrollTo(0, 0);
+};
+
+window.nkhDeleteContent = async (id) => {
+    if (!confirm('Дали сте сигурни?')) return;
+    try {
+        await window.fbDeleteDoc(window.fbDoc(window.firebaseDb, 'content', id));
+        await nkhContentLoad();
+    } catch (err) {
+        alert('Грешка: ' + err.message);
+    }
+};
+
+nkhContentInjectUi();
+
+// По логирање, вчитај ги податоците за новиот таб (по loadAllData)
+const nkhOrigLoadAllData = loadAllData;
+loadAllData = async function () {
+    await nkhOrigLoadAllData();
+    nkhContentFillSelects();
+    await nkhContentLoad();
+};
+</script>
 </body>
 </html>
